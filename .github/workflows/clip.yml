@@ -1,0 +1,59 @@
+name: Cut clip
+
+on:
+  workflow_dispatch:
+    inputs:
+      spec:
+        description: "Clip spec as a JSON string"
+        required: true
+      job_id:
+        description: "Short id used in the approve/reject buttons"
+        required: true
+
+jobs:
+  cut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python3 -m pip install -U yt-dlp
+
+      - name: Cut the clip
+        env:
+          SPEC: ${{ inputs.spec }}
+        run: |
+          printf '%s' "$SPEC" > spec.json
+          python3 clip.py spec.json
+
+      - name: Send to Telegram for approval
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [ -f caption.txt ] || echo "gta 6 clip" > caption.txt
+          KEYBOARD='{"inline_keyboard":[[{"text":"موافق","callback_data":"approve:'"$JOB_ID"'"},{"text":"رفض","callback_data":"reject:'"$JOB_ID"'"}]]}'
+          curl -sS -f -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendVideo" \
+            -F "chat_id=${CHAT_ID}" \
+            -F "video=@out.mp4" \
+            -F "caption=<caption.txt" \
+            -F "supports_streaming=true" \
+            -F "width=1080" -F "height=1920" \
+            -F "reply_markup=${KEYBOARD}" > /dev/null
+          echo "sent"
+
+      - name: Keep the video and QA frames for 7 days
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-${{ inputs.job_id }}
+          path: |
+            out.mp4
+            out_hook.jpg
+            out_payoff.jpg
+            out_end.jpg
+          retention-days: 7
